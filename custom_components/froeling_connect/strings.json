@@ -55,6 +55,25 @@
       },
       "last_connection_lost": {
         "name": "Last connection loss"
+      },
+      "ash_box_fill_level": {
+        "name": "Ash box fill level"
+      },
+      "ash_box_full_forecast": {
+        "name": "Ash box full (forecast)"
+      },
+      "ash_box_last_emptied": {
+        "name": "Ash box last emptied"
+      }
+    },
+    "button": {
+      "ash_box_emptied": {
+        "name": "Ash box emptied"
+      }
+    },
+    "number": {
+      "ash_box_capacity": {
+        "name": "Operating hours per ash box filling"
       }
     }
   }

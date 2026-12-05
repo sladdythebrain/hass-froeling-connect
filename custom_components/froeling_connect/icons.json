@@ -14,6 +14,25 @@
       },
       "last_connection_lost": {
         "default": "mdi:cloud-off-outline"
+      },
+      "ash_box_fill_level": {
+        "default": "mdi:gauge"
+      },
+      "ash_box_full_forecast": {
+        "default": "mdi:calendar-clock"
+      },
+      "ash_box_last_emptied": {
+        "default": "mdi:calendar-check"
+      }
+    },
+    "button": {
+      "ash_box_emptied": {
+        "default": "mdi:delete-empty"
+      }
+    },
+    "number": {
+      "ash_box_capacity": {
+        "default": "mdi:timer-cog-outline"
       }
     }
   }

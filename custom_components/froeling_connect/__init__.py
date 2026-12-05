@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
 
+from .ash_box import AshBoxTracker
 from .const import PLATFORMS
 from .coordinator import (
     FroelingConnectConfigEntry,
@@ -37,11 +38,13 @@ async def async_unload_entry(
         # Write a pending delayed save now, so it cannot recreate the history
         # file after async_remove_entry deleted it.
         await entry.runtime_data.notifications.history.async_flush()
+        await entry.runtime_data.ash_box.async_close()
     return unloaded
 
 
 async def async_remove_entry(
     hass: HomeAssistant, entry: FroelingConnectConfigEntry
 ) -> None:
-    """Remove the stored notification history (statistics are kept)."""
+    """Remove the stored notification history and ash box state (statistics are kept)."""
     await NotificationHistory(hass, entry.entry_id).async_remove()
+    await AshBoxTracker.async_remove_store(hass, entry.entry_id)

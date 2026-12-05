@@ -19,6 +19,7 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .ash_box import AshBoxTracker
 from .const import DOMAIN, LOGGER
 from .notification_coordinator import FroelingNotificationCoordinator
 
@@ -40,6 +41,7 @@ class FroelingConnectDataUpdateCoordinator(
     config_entry: FroelingConnectConfigEntry
     froeling: Froeling
     notifications: FroelingNotificationCoordinator
+    ash_box: AshBoxTracker
 
     def __init__(self, hass: HomeAssistant, name: str) -> None:
         """Initialize the Froeling Connect coordinator."""
@@ -97,6 +99,12 @@ class FroelingConnectDataUpdateCoordinator(
             self.facility_names,
         )
         await self.notifications.async_refresh()
+
+        self.ash_box = AshBoxTracker(self)
+        try:
+            await self.ash_box.async_setup()
+        except Exception:  # noqa: BLE001
+            LOGGER.warning("Setting up the ash box tracking failed", exc_info=True)
 
     async def _async_update_data(self) -> FroelingConnectCoordinatorData:
         """Fetch data from Froeling API."""

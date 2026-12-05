@@ -135,6 +135,39 @@ data:
 response_variable: ash_box_full
 ```
 
+### Ash box fill level (fork feature)
+
+For every facility that reports its operating hours (`operationHours` parameter), the integration estimates how
+full the ash box is. Entities on the facility device:
+
+| Entity | Meaning |
+|---|---|
+| Button *Ash box emptied* | Press after emptying the ash box: fill level restarts at 0 % |
+| Sensor *Ash box fill level* | Operating hours since the last emptying in % of the operating hours per filling (max. 100 %; attribute `overdue` once more hours were used) |
+| Sensor *Ash box full (forecast)* | When the box will be full, from the average operating hours per day of the last 7 days (attribute `operating_hours_per_day`) |
+| Sensor *Ash box last emptied* | Time of the last emptying |
+| Number *Operating hours per ash box filling* | Operating hours one filling lasts (default 220 h, learned, can be set manually) |
+
+How it works:
+* Emptying: the button, or notification code 179 ("ash box open too long / removed"). Removing the box means it is
+  being emptied, so a 179 counts as emptying. Everything within 6 hours after an emptying (e.g. the button press and
+  the 179 notification, or several 179) is the same emptying. On the first start the newest 179 in the notification
+  history is used. If the operating hours at an emptying older than 6 hours are unknown (no statistics yet), the fill
+  level stays unknown until the next emptying or button press.
+* Learning: notification code 173 ("ash box full") after an emptying ends a cycle: the operating hours between the
+  emptying and the 173. Plausible cycles (a third to 3 times the current value, and 20 to 2000 h) are kept, so even
+  a far-off default corrects itself; from 2 cycles on the operating hours per filling are the median of the last 5
+  cycles. A manually set value is kept until the next learned cycle replaces it.
+* The operating hours at a past time and per day are read from the long-term statistics of the operating hours
+  sensor (recorder); without them, values collected by the integration itself are used (a forecast needs at least
+  one day of data then).
+
+Limits:
+* The "ash box full" warning does not come at a fixed number of operating hours (real cycles e.g. 183 h and 222 h),
+  so the fill level and the forecast are estimates; the learned median evens this out over time.
+* With the heating off (less than 0.5 operating hours per day, e.g. in summer) there is no forecast.
+* The state is stored in `.storage/froeling_connect.<entry_id>.ash_box` and survives restarts.
+
 ### Development
 
 ```bash

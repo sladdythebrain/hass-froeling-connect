@@ -50,6 +50,25 @@
             },
             "last_connection_lost": {
                 "name": "Letzter Verbindungsabbruch"
+            },
+            "ash_box_fill_level": {
+                "name": "Aschebox Füllstand"
+            },
+            "ash_box_full_forecast": {
+                "name": "Aschebox voll (Prognose)"
+            },
+            "ash_box_last_emptied": {
+                "name": "Aschebox zuletzt geleert"
+            }
+        },
+        "button": {
+            "ash_box_emptied": {
+                "name": "Aschebox geleert"
+            }
+        },
+        "number": {
+            "ash_box_capacity": {
+                "name": "Betriebsstunden pro Aschebox-Füllung"
             }
         }
     }

@@ -11,12 +11,18 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import generate_entity_id
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .ash_box import AshBoxEntity, is_overdue
 from .const import ATTRIBUTION, CONF_SEND_CHANGES
 from .coordinator import (
     FroelingConnectConfigEntry,
@@ -65,6 +71,12 @@ async def async_setup_entry(
         entities.append(FroelingLastNotificationSensor(notifications, fid))
         entities.append(FroelingUnreadNotificationsSensor(notifications, fid))
         entities.append(FroelingLastConnectionLostSensor(notifications, fid))
+
+    tracker = coordinator.ash_box
+    for fid in tracker.facility_ids:
+        entities.append(FroelingAshBoxFillLevelSensor(tracker, fid))
+        entities.append(FroelingAshBoxFullForecastSensor(tracker, fid))
+        entities.append(FroelingAshBoxLastEmptiedSensor(tracker, fid))
 
     async_add_entities(entities)
 
@@ -244,3 +256,65 @@ class FroelingLastConnectionLostSensor(FroelingNotificationSensorBase):
         """Return when the latest connection loss was reported."""
         note = latest(n for n in self._notifications() if is_connection_lost(n))
         return to_utc(note.date) if note and note.date else None
+
+
+class FroelingAshBoxFillLevelSensor(AshBoxEntity, SensorEntity):
+    """Ash box fill level in percent, from the operating hours since emptying."""
+
+    key = "fill_level"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the fill level."""
+        return self.tracker.fill_level(self._facility_id)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return details of the fill level."""
+        state = self.state_data
+        used = self.tracker.used_hours(self._facility_id)
+        return {
+            "operating_hours_since_emptied": (
+                round(used, 1) if used is not None else None
+            ),
+            "capacity_hours": state.capacity,
+            "overdue": is_overdue(used, state.capacity) if used is not None else None,
+            "last_emptied": (
+                state.last_emptied.isoformat() if state.last_emptied else None
+            ),
+            "emptied_source": state.source,
+            "learned_cycles": [round(c, 1) for c in state.cycles],
+        }
+
+
+class FroelingAshBoxFullForecastSensor(AshBoxEntity, SensorEntity):
+    """Forecast when the ash box will be full."""
+
+    key = "full_forecast"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the forecast."""
+        return self.tracker.forecast(self._facility_id)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the operating hours per day used for the forecast."""
+        rate = self.tracker.rate(self._facility_id)
+        return {"operating_hours_per_day": round(rate, 1) if rate is not None else None}
+
+
+class FroelingAshBoxLastEmptiedSensor(AshBoxEntity, SensorEntity):
+    """When the ash box was emptied last."""
+
+    key = "last_emptied"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the last emptying."""
+        return self.state_data.last_emptied

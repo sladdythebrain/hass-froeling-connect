@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from homeassistant.components.number import NumberDeviceClass, NumberEntity
-from homeassistant.const import UnitOfTemperature, UnitOfTime
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberEntity,
+    NumberMode,
+)
+from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import generate_entity_id
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .ash_box import MAX_CAPACITY, MIN_CAPACITY, AshBoxEntity
 from .const import ATTRIBUTION, CONF_SEND_CHANGES, LOGGER
 from .coordinator import (
     FroelingConnectConfigEntry,
@@ -42,6 +47,11 @@ async def async_setup_entry(
         entities.append(
             FroelingConnectNumber(coordinator, idx, entry.data[CONF_SEND_CHANGES])
         )
+
+    tracker = coordinator.ash_box
+    entities.extend(
+        FroelingAshBoxCapacityNumber(tracker, fid) for fid in tracker.facility_ids
+    )
 
     async_add_entities(entities)
 
@@ -113,3 +123,27 @@ class FroelingConnectNumber(
 
         LOGGER.debug("New value for %s is %f", self.name, value)
         await self.parameter.set_value(str(int(value)))
+
+
+class FroelingAshBoxCapacityNumber(AshBoxEntity, NumberEntity):
+    """Operating hours per ash box filling (learned, can be set manually).
+
+    A manual value is kept until the next learned cycle updates it.
+    """
+
+    key = "capacity"
+    _attr_native_unit_of_measurement = UnitOfTime.HOURS
+    _attr_native_min_value = MIN_CAPACITY
+    _attr_native_max_value = MAX_CAPACITY
+    _attr_native_step = 1
+    _attr_mode = NumberMode.BOX
+    _attr_entity_category = EntityCategory.CONFIG
+
+    @property
+    def native_value(self) -> float:
+        """Return the operating hours per filling."""
+        return self.state_data.capacity
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the operating hours per filling."""
+        await self.tracker.async_set_capacity(self._facility_id, value)
