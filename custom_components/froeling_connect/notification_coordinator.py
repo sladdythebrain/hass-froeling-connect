@@ -19,6 +19,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
+from .notification_history import (
+    NotificationHistory,
+    async_import_statistics,
+    parse_description,
+    to_utc,
+)
 
 PROBLEM_TYPES: frozenset[str] = frozenset({"WARNING", "ERROR", "ALARM"})
 STATE_MAX_LENGTH = 255
@@ -33,7 +39,7 @@ _DATE_MIN = datetime.min.replace(tzinfo=UTC)
 
 def _utc_date(n: NotificationOverview) -> datetime | None:
     """Return the notification date as aware UTC datetime (naive is taken as UTC)."""
-    return dt_util.as_utc(n.date) if n.date is not None else None
+    return to_utc(n.date) if n.date is not None else None
 
 
 def _sort_key(n: NotificationOverview) -> tuple[bool, datetime, int]:
@@ -132,6 +138,7 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
         config_entry: ConfigEntry,
         client: Froeling,
         facility_ids: list[int],
+        facility_names: dict[int, str] | None = None,
     ) -> None:
         """Initialize the notification coordinator."""
         super().__init__(
@@ -157,6 +164,16 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
         # Only the body of a notification's details is kept: the details also
         # contain recipient e-mail addresses and push tokens, which must not leak.
         self._bodies: dict[int, str | None] = {}
+        self.facility_names = dict(facility_names or {})
+        self.history = NotificationHistory(hass, config_entry.entry_id)
+        self._history_loaded = False
+        self._history_dirty = False
+        self._statistics_imported = False
+        self._statistics_error_logged = False
+        self._history_error_logged = False
+        # Codes whose description was already tried once (one extra request per
+        # code and run, even if the body cannot be parsed, e.g. other languages).
+        self._description_attempted: set[int] = set()
 
     def _facility_for(self, n: NotificationOverview) -> int | None:
         """Return the facility a notification belongs to, or None to drop it."""
@@ -197,6 +214,81 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
             raise ConfigEntryAuthFailed from e
         except TimeoutError:
             LOGGER.debug("Timeout fetching notification details")
+
+    async def _async_merge_history(
+        self, by_facility: dict[int, list[NotificationOverview]]
+    ) -> None:
+        """Load the history if needed and add the notifications to it."""
+        if not self._history_loaded:
+            try:
+                await self.history.async_load()
+            except Exception as e:  # noqa: BLE001
+                # Retried next refresh; never fails the refresh.
+                log = LOGGER.debug if self._history_error_logged else LOGGER.warning
+                self._history_error_logged = True
+                log("Loading the notification history failed: %r", e)
+                return
+            self._history_loaded = True
+        for fid, notes in by_facility.items():
+            if self.history.merge(fid, notes):
+                self._history_dirty = True
+
+    def _description_fetches(
+        self, by_facility: dict[int, list[NotificationOverview]], wanted: list[int]
+    ) -> list[int]:
+        """Return one notification id per code without known description.
+
+        Codes of wanted notifications are skipped: their body is fetched anyway.
+        """
+        codes = self.history.codes_without_description() - self._description_attempted
+        notes = [n for fnotes in by_facility.values() for n in fnotes]
+        wanted_ids = set(wanted)
+        codes.difference_update(
+            n.error_id for n in notes if n.id in wanted_ids and n.id not in self._bodies
+        )
+        extra: list[int] = []
+        for n in notes:
+            if n.error_id in codes and n.id is not None and n.id not in self._bodies:
+                codes.discard(n.error_id)
+                self._description_attempted.add(n.error_id)
+                extra.append(n.id)
+        return extra
+
+    def _learn_descriptions(
+        self, by_facility: dict[int, list[NotificationOverview]]
+    ) -> None:
+        """Remember the descriptions found in the known bodies."""
+        for notes in by_facility.values():
+            for n in notes:
+                if n.error_id is None or n.id is None:
+                    continue
+                body = self._bodies.get(n.id)
+                if body and self.history.set_description(
+                    n.error_id, parse_description(body)
+                ):
+                    self._history_dirty = True
+
+    def _update_statistics(self) -> None:
+        """Save the history and re-import the statistics if anything changed."""
+        if not self._history_dirty and self._statistics_imported:
+            return
+        if self._history_dirty:
+            self._history_dirty = False
+            self.history.async_save()
+        # Importing statistics must never fail the refresh.
+        try:
+            self._statistics_imported = async_import_statistics(
+                self.hass, self.history, self.facility_names
+            )
+        except Exception:  # noqa: BLE001
+            self._statistics_imported = False
+            if not self._statistics_error_logged:
+                self._statistics_error_logged = True
+                LOGGER.warning(
+                    "Importing notification statistics failed", exc_info=True
+                )
+            else:
+                LOGGER.debug("Importing notification statistics failed", exc_info=True)
 
     async def _async_update_data(self) -> FroelingNotificationData:
         """Fetch notifications from Froeling API."""
@@ -252,10 +344,16 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
         for notes in by_facility.values():
             if (shown := latest_shown(notes)) is not None:
                 wanted.append(shown.id)
+        await self._async_merge_history(by_facility)
+        if self._history_loaded:
+            wanted.extend(self._description_fetches(by_facility, wanted))
         await self._async_fetch_bodies(wanted)
         self._bodies = {
             nid: body for nid, body in self._bodies.items() if nid in current_ids
         }
+        if self._history_loaded:
+            self._learn_descriptions(by_facility)
+            self._update_statistics()
 
         self._seen_ids = (self._seen_ids or set()) | current_ids
         self._generation += 1

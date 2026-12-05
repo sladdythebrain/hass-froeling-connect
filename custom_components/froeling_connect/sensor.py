@@ -16,7 +16,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import generate_entity_id
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from .const import ATTRIBUTION, CONF_SEND_CHANGES
 from .coordinator import (
@@ -33,6 +32,7 @@ from .notification_coordinator import (
     notification_text,
     state_text,
 )
+from .notification_history import to_utc
 
 device_class_unit_mapping: dict[str, str] = {
     "°C": (SensorDeviceClass.TEMPERATURE, UnitOfTemperature.CELSIUS),
@@ -243,4 +243,4 @@ class FroelingLastConnectionLostSensor(FroelingNotificationSensorBase):
     def native_value(self) -> datetime | None:
         """Return when the latest connection loss was reported."""
         note = latest(n for n in self._notifications() if is_connection_lost(n))
-        return dt_util.as_utc(note.date) if note and note.date else None
+        return to_utc(note.date) if note and note.date else None

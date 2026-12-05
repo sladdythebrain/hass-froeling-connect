@@ -87,6 +87,54 @@ actions:
       message: "Fröling: {{ trigger.to_state.attributes.message }}"
 ```
 
+### Notification history (statistics)
+
+The complete notification history kept by Fröling Connect (usually several years) is imported into Home Assistant
+as long-term statistics with the real notification timestamps. Per facility (`<facility_id>` is the Fröling
+facility id) these external statistics exist:
+
+| Statistic id | Counts |
+|---|---|
+| `froeling_connect:<facility_id>_notifications_code_<code>` | Notifications with error id `<code>`, e.g. `code_173` = ash box full, `code_179` = ash box removed too long (happens when emptying it) |
+| `froeling_connect:<facility_id>_notifications_connection_losses` | "Boiler lost connection to the Connect server" notifications (errors without error id) |
+| `froeling_connect:<facility_id>_notifications_other` | Other notifications without error id (e.g. info) |
+
+Each statistic has hourly values: `state` is the number of notifications in that hour, `sum` the total count so far.
+The name contains the code's description once the text of one such notification is known.
+
+Notes:
+* Every notification ever seen is stored in Home Assistant (`.storage/froeling_connect.<entry_id>.notification_history`),
+  so the statistics survive restarts and never shrink, even if Fröling Connect later deletes old notifications.
+* Requires the `recorder` (enabled by default) and Home Assistant 2025.4 or newer (older versions skip the
+  statistics, everything else works). Removing the integration deletes the stored history, but not the
+  statistics; delete them in Developer tools → Statistics if wanted.
+
+Show them with a *Statistics graph* card, e.g. ash box emptyings per month:
+
+```yaml
+type: statistics-graph
+chart_type: bar
+period: month
+stat_types:
+  - change
+entities:
+  - froeling_connect:12345_notifications_code_179
+```
+
+In automations or scripts, read them with the `recorder.get_statistics` action:
+
+```yaml
+action: recorder.get_statistics
+data:
+  statistic_ids:
+    - froeling_connect:12345_notifications_code_173
+  start_time: "2025-01-01 00:00:00"
+  period: day
+  types:
+    - change
+response_variable: ash_box_full
+```
+
 ### Development
 
 ```bash

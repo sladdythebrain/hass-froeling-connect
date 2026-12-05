@@ -55,6 +55,7 @@ class FroelingConnectDataUpdateCoordinator(
         self.data = FroelingConnectCoordinatorData({})
         self.component_device_info: dict[tuple[int, str], DeviceInfo] = {}
         self.facility_ids: list[int] = []
+        self.facility_names: dict[int, str] = {}
 
     async def async_setup(self) -> None:
         """Set up the coordinator."""
@@ -73,6 +74,7 @@ class FroelingConnectDataUpdateCoordinator(
             for facility in facilities:
                 self._register_facility_device_info(facility)
                 self.facility_ids.append(facility.facility_id)
+                self.facility_names[facility.facility_id] = facility.name
                 components = await facility.get_components()
                 for component in components:
                     if component:
@@ -88,7 +90,11 @@ class FroelingConnectDataUpdateCoordinator(
         self._check_unregistered_parameters()
 
         self.notifications = FroelingNotificationCoordinator(
-            self.hass, self.config_entry, self.froeling, self.facility_ids
+            self.hass,
+            self.config_entry,
+            self.froeling,
+            self.facility_ids,
+            self.facility_names,
         )
         await self.notifications.async_refresh()
 

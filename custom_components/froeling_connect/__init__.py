@@ -9,6 +9,7 @@ from .coordinator import (
     FroelingConnectConfigEntry,
     FroelingConnectDataUpdateCoordinator,
 )
+from .notification_history import NotificationHistory
 
 
 async def async_setup_entry(
@@ -31,4 +32,16 @@ async def async_unload_entry(
 ) -> bool:
     """Unload a config entry."""
 
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        # Write a pending delayed save now, so it cannot recreate the history
+        # file after async_remove_entry deleted it.
+        await entry.runtime_data.notifications.history.async_flush()
+    return unloaded
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, entry: FroelingConnectConfigEntry
+) -> None:
+    """Remove the stored notification history (statistics are kept)."""
+    await NotificationHistory(hass, entry.entry_id).async_remove()
