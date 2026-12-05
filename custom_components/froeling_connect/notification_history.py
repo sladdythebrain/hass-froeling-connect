@@ -145,6 +145,9 @@ class NotificationHistory:
         self.notifications: dict[str, dict[str, Any]] = {}
         self.descriptions: dict[str, str] = {}
         self.loaded = False
+        # Set when the entry is unloaded: no more (delayed) saves afterwards, so
+        # a late refresh cannot recreate the file after the entry was removed.
+        self.closed = False
 
     async def async_load(self) -> None:
         """Load the history from storage."""
@@ -205,10 +208,18 @@ class NotificationHistory:
 
     def async_save(self) -> None:
         """Schedule saving the history."""
+        if self.closed:
+            return
         self._store.async_delay_save(self._data, SAVE_DELAY)
 
     async def async_flush(self) -> None:
-        """Write a pending delayed save now (e.g. before the entry is removed)."""
+        """Write a pending save now and close the history (entry unload).
+
+        Afterwards `async_save` does nothing.
+        """
+        if self.closed:
+            return
+        self.closed = True
         if self.loaded:
             await self._store.async_save(self._data())
 

@@ -757,3 +757,78 @@ async def test_changed_description_replaces_the_old_one(hass: HomeAssistant) -> 
     assert not history.set_description(173, ASH_BOX_FULL)
     assert history.set_description(173, "Ash box full, please empty")
     assert history.descriptions["173"] == "Ash box full, please empty"
+
+
+async def test_descriptions_beyond_request_budget_are_fetched_later(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_froeling: MagicMock,
+) -> None:
+    """Codes not fetched due to the per-refresh budget are tried in later refreshes."""
+    many = [
+        raw(5000 + i, f"2025-05-{i + 1:02d}T08:00:00+00:00", "WARNING", 500 + i)
+        for i in range(8)
+    ]
+    for i in range(8):
+        mock_froeling.details_raw[5000 + i] = {
+            "id": 5000 + i,
+            "body": f"Fehler-ID: {500 + i} Beschreibung: Text {500 + i} Datum: 1.5.2025",
+        }
+    set_notifications(mock_froeling, many)
+
+    await setup_integration(hass, config_entry)
+    for _ in range(3):
+        await refresh_notifications(hass, config_entry)
+
+    descriptions = config_entry.runtime_data.notifications.history.descriptions
+    assert descriptions == {str(500 + i): f"Text {500 + i}" for i in range(8)}
+
+
+async def test_differing_texts_of_one_code_do_not_reimport_every_refresh(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_froeling: MagicMock,
+    mock_import: MagicMock,
+) -> None:
+    """The newest text of a code wins once; later refreshes change nothing."""
+    old = raw(6000, "2025-05-01T08:00:00+00:00", "WARNING", 173)
+    new = raw(6001, "2025-06-01T08:00:00+00:00", "WARNING", 173)
+    mock_froeling.details_raw[6000] = {"id": 6000, "body": BODY_DE_173}
+    mock_froeling.details_raw[6001] = {"id": 6001, "body": BODY_EN_173}
+    set_notifications(mock_froeling, [])
+    await setup_integration(hass, config_entry)
+    set_notifications(mock_froeling, [old, new])
+    await refresh_notifications(hass, config_entry)  # both new: both bodies fetched
+    coordinator = config_entry.runtime_data.notifications
+    assert mock_froeling.get_notification.await_count >= 2
+
+    assert coordinator.history.descriptions["173"] == "Ash box full, please empty"
+    imports = mock_import.call_count
+    for _ in range(3):
+        await refresh_notifications(hass, config_entry)
+
+    assert mock_import.call_count == imports  # nothing changed, nothing re-imported
+
+    assert coordinator.history.descriptions["173"] == "Ash box full, please empty"
+
+
+async def test_no_history_save_after_unload(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    config_entry: MockConfigEntry,
+    mock_froeling: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A save requested after unload (late refresh) cannot recreate the file."""
+    await setup_integration(hass, config_entry)
+    history = config_entry.runtime_data.notifications.history
+    assert await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    history.async_save()  # e.g. from a refresh that was still running
+    freezer.tick(timedelta(seconds=60))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert store_key(config_entry) not in hass_storage

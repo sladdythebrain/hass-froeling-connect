@@ -235,10 +235,13 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
 
     def _description_fetches(
         self, by_facility: dict[int, list[NotificationOverview]], wanted: list[int]
-    ) -> list[int]:
-        """Return one notification id per code without known description.
+    ) -> dict[int, int]:
+        """Return {notification id: code}, one id per code without known description.
 
         Codes of wanted notifications are skipped: their body is fetched anyway.
+        A code only counts as attempted once its body request actually ran
+        (see `_mark_description_attempts`), so codes beyond the per-refresh
+        request budget are tried in later refreshes.
         """
         codes = self.history.codes_without_description() - self._description_attempted
         notes = [n for fnotes in by_facility.values() for n in fnotes]
@@ -246,27 +249,46 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
         codes.difference_update(
             n.error_id for n in notes if n.id in wanted_ids and n.id not in self._bodies
         )
-        extra: list[int] = []
+        extra: dict[int, int] = {}
         for n in notes:
-            if n.error_id in codes and n.id is not None and n.id not in self._bodies:
+            if (
+                n.error_id is not None
+                and n.error_id in codes
+                and n.id is not None
+                and n.id not in self._bodies
+            ):
                 codes.discard(n.error_id)
-                self._description_attempted.add(n.error_id)
-                extra.append(n.id)
+                extra[n.id] = n.error_id
         return extra
+
+    def _mark_description_attempts(self, extra: dict[int, int]) -> None:
+        """Remember codes whose description body request ran (even if unparsable)."""
+        for nid, code in extra.items():
+            if nid in self._bodies:
+                self._description_attempted.add(code)
 
     def _learn_descriptions(
         self, by_facility: dict[int, list[NotificationOverview]]
     ) -> None:
-        """Remember the descriptions found in the known bodies."""
+        """Remember the descriptions found in the known bodies.
+
+        Only the newest parsable body per code counts, so differing texts of one
+        code (e.g. after a language change) do not flip-flop on every refresh.
+        """
+        newest: dict[int, tuple[tuple[bool, datetime, int], str]] = {}
         for notes in by_facility.values():
             for n in notes:
                 if n.error_id is None or n.id is None:
                     continue
-                body = self._bodies.get(n.id)
-                if body and self.history.set_description(
-                    n.error_id, parse_description(body)
-                ):
-                    self._history_dirty = True
+                text = parse_description(self._bodies.get(n.id))
+                if text is None:
+                    continue
+                key = _sort_key(n)
+                if n.error_id not in newest or key > newest[n.error_id][0]:
+                    newest[n.error_id] = (key, text)
+        for code, (_, text) in newest.items():
+            if self.history.set_description(code, text):
+                self._history_dirty = True
 
     def _update_statistics(self) -> None:
         """Save the history and re-import the statistics if anything changed."""
@@ -345,9 +367,12 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
             if (shown := latest_shown(notes)) is not None:
                 wanted.append(shown.id)
         await self._async_merge_history(by_facility)
+        description_fetches: dict[int, int] = {}
         if self._history_loaded:
-            wanted.extend(self._description_fetches(by_facility, wanted))
+            description_fetches = self._description_fetches(by_facility, wanted)
+            wanted.extend(description_fetches)
         await self._async_fetch_bodies(wanted)
+        self._mark_description_attempts(description_fetches)
         self._bodies = {
             nid: body for nid, body in self._bodies.items() if nid in current_ids
         }
