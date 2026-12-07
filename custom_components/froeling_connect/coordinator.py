@@ -48,6 +48,19 @@ def get_scan_interval(entry: ConfigEntry) -> timedelta:
     return timedelta(seconds=min(max(seconds, MIN_SCAN_INTERVAL), MAX_SCAN_INTERVAL))
 
 
+def facility_model(facility: Facility) -> str:
+    """Return the device model of a facility, e.g. "T4e 30".
+
+    Uses the boiler type from protocol3200Info. Facilities without it keep the
+    previous model "<name> <generation>".
+    """
+    info = facility.protocol_3200_info
+    product_type = info.get("productType") if isinstance(info, dict) else None
+    if isinstance(product_type, str) and product_type.strip():
+        return product_type.strip()
+    return f"{facility.name} {facility.facility_generation}"
+
+
 @dataclass
 class FroelingConnectCoordinatorData:
     """Data Type of FroelingConnectDataUpdateCoordinator's data."""
@@ -179,7 +192,7 @@ class FroelingConnectDataUpdateCoordinator(
             identifiers={(DOMAIN, "facility", facility.facility_id)},
             name=facility.name,
             manufacturer="Fröling",
-            model=f"{facility.name} {facility.facility_generation}",
+            model=facility_model(facility),
             # model_id=facility.facility_id, # Only sometimes breaks?
             serial_number=str(facility.equipment_number),
         )
