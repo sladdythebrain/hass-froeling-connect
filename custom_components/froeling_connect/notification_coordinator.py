@@ -88,8 +88,26 @@ def recent_shown(
     return sorted(shown, key=_sort_key, reverse=True)[:limit]
 
 
+def solution_list(details: Any) -> list[dict[str, str | None]]:
+    """Return the causes and solutions of notification details as plain dicts.
+
+    Fröling sends several pairs per error code, e.g. "Die Aschebox ist voll" /
+    "Bitte den Aschebehälter entleeren". Empty texts become None, entries
+    without any text are skipped.
+    """
+    result: list[dict[str, str | None]] = []
+    for item in getattr(details, "error_solutions", None) or []:
+        reason = " ".join(str(item.error_reason or "").split()) or None
+        solution = " ".join(str(item.error_solution or "").split()) or None
+        if reason or solution:
+            result.append({"reason": reason, "solution": solution})
+    return result
+
+
 def recent_notifications(
-    notes: list[NotificationOverview], bodies: dict[int, str]
+    notes: list[NotificationOverview],
+    bodies: dict[int, str],
+    solutions: dict[int, list[dict[str, str | None]]] | None = None,
 ) -> list[dict[str, Any]]:
     """Return the recent notifications (no connection losses) as attribute list.
 
@@ -115,6 +133,7 @@ def recent_notifications(
                 "code": n.error_id,
                 "subject": n.subject,
                 "description": description,
+                "solutions": (solutions or {}).get(n.id, []),
                 "unread": n.unread,
             }
         )
@@ -140,7 +159,9 @@ def state_text(text: str | None) -> str | None:
 
 
 def notification_attributes(
-    n: NotificationOverview, bodies: dict[int, str]
+    n: NotificationOverview,
+    bodies: dict[int, str],
+    solutions: dict[int, list[dict[str, str | None]]] | None = None,
 ) -> dict[str, Any]:
     """Return the attributes exposed for a notification."""
     return {
@@ -151,6 +172,7 @@ def notification_attributes(
         "unread": n.unread,
         "subject": n.subject,
         "message": notification_text(n, bodies),
+        "solutions": (solutions or {}).get(n.id, []) if n.id is not None else [],
     }
 
 
@@ -171,6 +193,8 @@ class FroelingNotificationData:
     """Notifications new since the previous refresh, sorted oldest first."""
     bodies: dict[int, str]
     """Body text per notification id, for the notifications whose details are known."""
+    solutions: dict[int, list[dict[str, str | None]]]
+    """Causes and solutions per notification id (from the same details)."""
 
 
 class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotificationData]):
@@ -218,6 +242,7 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
         # Codes whose description was already tried once (one extra request per
         # code and run, even if the body cannot be parsed, e.g. other languages).
         self._description_attempted: set[int] = set()
+        self._solutions: dict[int, list[dict[str, str | None]]] = {}
 
     def _facility_for(self, n: NotificationOverview) -> int | None:
         """Return the facility a notification belongs to, or None to drop it."""
@@ -254,6 +279,7 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
                         LOGGER.debug("Fetching notification %s failed: %r", nid, e)
                         continue
                     self._bodies[nid] = body
+                    self._solutions[nid] = solution_list(details)
         except AuthenticationError as e:
             raise ConfigEntryAuthFailed from e
         except TimeoutError:
@@ -421,6 +447,9 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
         self._bodies = {
             nid: body for nid, body in self._bodies.items() if nid in current_ids
         }
+        self._solutions = {
+            nid: sol for nid, sol in self._solutions.items() if nid in current_ids
+        }
         if self._history_loaded:
             self._learn_descriptions(by_facility)
             self._update_statistics()
@@ -433,4 +462,5 @@ class FroelingNotificationCoordinator(DataUpdateCoordinator[FroelingNotification
             by_facility=by_facility,
             new_by_facility=new_by_facility,
             bodies={nid: body for nid, body in self._bodies.items() if body},
+            solutions={nid: sol for nid, sol in self._solutions.items() if sol},
         )
