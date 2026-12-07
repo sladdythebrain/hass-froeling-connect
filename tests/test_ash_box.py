@@ -67,6 +67,7 @@ ASH_BOX_PLATFORMS = {
     "fill_level": "sensor",
     "full_forecast": "sensor",
     "last_emptied": "sensor",
+    "boiler_stop": "sensor",
     "capacity": "number",
 }
 ASH_BOX_NAMES = {
@@ -74,6 +75,7 @@ ASH_BOX_NAMES = {
     "fill_level": "Ash box fill level",
     "full_forecast": "Ash box full (forecast)",
     "last_emptied": "Ash box last emptied",
+    "boiler_stop": "Boiler stops at the latest",
     "capacity": "Operating hours per ash box filling",
 }
 
@@ -400,7 +402,7 @@ async def test_entity_metadata(hass: HomeAssistant, ash_box: MockConfigEntry) ->
     assert fill.attributes[ATTR_UNIT_OF_MEASUREMENT] == "%"
     assert fill.attributes["state_class"] == "measurement"
 
-    for key in ("full_forecast", "last_emptied"):
+    for key in ("full_forecast", "last_emptied", "boiler_stop"):
         assert state_of(hass, key).attributes["device_class"] == "timestamp", key
 
     number = state_of(hass, "capacity")
@@ -1391,3 +1393,121 @@ async def test_unreadable_store_is_not_overwritten(
     await flush_store(hass, freezer)
 
     assert store_key(config_entry) not in hass_storage
+
+
+# --- Boiler stop after "ash box full" (max. 20 h) ---------------------------
+
+
+def boiler_stop(hass: HomeAssistant) -> datetime | None:
+    """Return the state of the boiler stop sensor."""
+    return as_datetime(state_of(hass, "boiler_stop").state)
+
+
+def boiler_stop_attributes(hass: HomeAssistant) -> dict[str, Any]:
+    """Return the attributes of the boiler stop sensor."""
+    return dict(state_of(hass, "boiler_stop").attributes)
+
+
+async def test_boiler_stop_unknown_without_full_box(
+    hass: HomeAssistant, ash_box: MockConfigEntry
+) -> None:
+    """Without "ash box full" since the last emptying there is no stop time."""
+    await press_emptied(hass)
+
+    assert boiler_stop(hass) is None
+    assert boiler_stop_attributes(hass)["full_reported_at"] is None
+    assert boiler_stop_attributes(hass)["limit_hours"] == 20
+
+
+async def test_boiler_stop_20_hours_after_first_full_warning(
+    hass: HomeAssistant,
+    ash_box: MockConfigEntry,
+    mock_froeling: MagicMock,
+    operation_hours: OperationHours,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The stop time is the first 173 since emptying plus 20 hours.
+
+    The escalated ERROR 173 later does not move it.
+    """
+    await press_emptied(hass)
+    warning = await full_box(
+        hass, ash_box, mock_froeling, operation_hours, freezer, 5001, 6220
+    )
+
+    assert boiler_stop(hass) == warning + timedelta(hours=20)
+    assert as_datetime(boiler_stop_attributes(hass)["full_reported_at"]) == warning
+
+    freezer.tick(timedelta(hours=29))
+    await notify(
+        hass,
+        ash_box,
+        mock_froeling,
+        [
+            raw(5001, warning, 173, "WARNING"),
+            raw(5002, dt_util.utcnow(), 173, "ERROR"),
+        ],
+    )
+
+    assert boiler_stop(hass) == warning + timedelta(hours=20)
+
+
+async def test_boiler_stop_cleared_by_emptying(
+    hass: HomeAssistant,
+    ash_box: MockConfigEntry,
+    mock_froeling: MagicMock,
+    operation_hours: OperationHours,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """After emptying (button or 179) the old warning no longer counts."""
+    await press_emptied(hass)
+    await full_box(hass, ash_box, mock_froeling, operation_hours, freezer, 5001, 6220)
+    assert boiler_stop(hass) is not None
+
+    await empty_box(hass, ash_box, operation_hours, freezer, 6225)
+
+    assert boiler_stop(hass) is None
+
+
+async def test_boiler_stop_ignores_full_before_emptying(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_froeling: MagicMock,
+    operation_hours: OperationHours,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A 173 from before the last 179 (from the history) does not count."""
+    freezer.move_to(NOW)
+    set_notifications(
+        mock_froeling,
+        [
+            raw(4001, NOW - timedelta(days=6), 173, "WARNING"),
+            raw(4002, NOW - timedelta(days=5), 179, "ERROR"),
+        ],
+    )
+    await setup_integration(hass, config_entry)
+
+    assert last_emptied(hass) == NOW - timedelta(days=5)
+    assert boiler_stop(hass) is None
+
+
+async def test_boiler_stop_from_warning_before_setup(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_froeling: MagicMock,
+    operation_hours: OperationHours,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A warning that arrived before Home Assistant started still counts."""
+    freezer.move_to(NOW)
+    warning = NOW - timedelta(hours=3)
+    set_notifications(
+        mock_froeling,
+        [
+            raw(4002, NOW - timedelta(days=30), 179, "ERROR"),
+            raw(4003, warning, 173, "WARNING"),
+        ],
+    )
+    await setup_integration(hass, config_entry)
+
+    assert boiler_stop(hass) == warning + timedelta(hours=20)

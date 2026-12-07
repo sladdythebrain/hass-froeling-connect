@@ -22,7 +22,7 @@ from homeassistant.helpers.entity import generate_entity_id
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .ash_box import AshBoxEntity, is_overdue
+from .ash_box import STOP_AFTER_FULL, AshBoxEntity, is_overdue
 from .const import ATTRIBUTION, CONF_SEND_CHANGES
 from .coordinator import (
     FroelingConnectConfigEntry,
@@ -78,6 +78,7 @@ async def async_setup_entry(
         entities.append(FroelingAshBoxFillLevelSensor(tracker, fid))
         entities.append(FroelingAshBoxFullForecastSensor(tracker, fid))
         entities.append(FroelingAshBoxLastEmptiedSensor(tracker, fid))
+        entities.append(FroelingAshBoxBoilerStopSensor(tracker, fid))
 
     async_add_entities(entities)
 
@@ -326,3 +327,27 @@ class FroelingAshBoxLastEmptiedSensor(AshBoxEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         """Return the last emptying."""
         return self.state_data.last_emptied
+
+
+class FroelingAshBoxBoilerStopSensor(AshBoxEntity, SensorEntity):
+    """When the boiler stops at the latest after "ash box full" (Fröling: 20 h).
+
+    Unknown while no "ash box full" notification arrived since the last emptying.
+    """
+
+    key = "boiler_stop"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the latest stop time."""
+        return self.tracker.boiler_stop(self._facility_id)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return when the ash box was reported full and the limit."""
+        full = self.tracker.full_reported_at(self._facility_id)
+        return {
+            "full_reported_at": full.isoformat() if full else None,
+            "limit_hours": STOP_AFTER_FULL.total_seconds() / 3600,
+        }

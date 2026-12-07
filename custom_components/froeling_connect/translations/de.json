@@ -61,6 +61,9 @@
             },
             "ash_box_last_emptied": {
                 "name": "Aschebox zuletzt geleert"
+            },
+            "ash_box_boiler_stop": {
+                "name": "Kessel stoppt spätestens"
             }
         },
         "button": {

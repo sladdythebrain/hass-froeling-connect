@@ -66,6 +66,9 @@
       },
       "ash_box_last_emptied": {
         "name": "Ash box last emptied"
+      },
+      "ash_box_boiler_stop": {
+        "name": "Boiler stops at the latest"
       }
     },
     "button": {

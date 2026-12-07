@@ -23,6 +23,9 @@
       },
       "ash_box_last_emptied": {
         "default": "mdi:calendar-check"
+      },
+      "ash_box_boiler_stop": {
+        "default": "mdi:fire-off"
       }
     },
     "button": {

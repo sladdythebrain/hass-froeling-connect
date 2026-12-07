@@ -148,6 +148,7 @@ full the ash box is. Entities on the facility device:
 | Sensor *Ash box fill level* | Operating hours since the last emptying in % of the operating hours per filling (max. 100 %; attribute `overdue` once more hours were used) |
 | Sensor *Ash box full (forecast)* | When the box will be full, from the average operating hours per day of the last 7 days (attribute `operating_hours_per_day`) |
 | Sensor *Ash box last emptied* | Time of the last emptying |
+| Sensor *Boiler stops at the latest* | After "ash box full" (173) the boiler heats for at most 20 hours (Fröling's cause text). Time of the first 173 since the last emptying plus 20 h, unknown otherwise (attributes `full_reported_at`, `limit_hours`). Counted in wall-clock time: on a real installation the boiler stopped 20 h after the warning, with only about 12 operating hours in between |
 | Number *Operating hours per ash box filling* | Operating hours one filling lasts (default 220 h, learned, can be set manually) |
 
 How it works:

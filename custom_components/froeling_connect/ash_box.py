@@ -56,6 +56,11 @@ PERSIST_SAMPLE_INTERVAL = timedelta(days=1)
 MIN_SAMPLE_SPAN = timedelta(days=1)
 STATISTICS_LOOKBACK = timedelta(days=7)
 MAX_PROCESSED_IDS = 200
+STOP_AFTER_FULL = timedelta(hours=20)
+"""After "ash box full" the boiler heats for at most 20 hours (Fröling's text of
+code 173). Counted from the first warning in wall-clock time: on a real
+installation the boiler stopped 20 h after the warning (with about 12 operating
+hours in between), and wall-clock time is never later than operating hours."""
 
 STORAGE_VERSION = 1
 SAVE_DELAY = 60
@@ -470,6 +475,27 @@ class AshBoxTracker:
             return None
         # Full hours only: avoids a new state on every refresh.
         return when.replace(minute=0, second=0, microsecond=0)
+
+    def full_reported_at(self, fid: int) -> datetime | None:
+        """Return the first "ash box full" notification since the last emptying."""
+        state = self.states.get(fid)
+        if state is None or state.last_emptied is None:
+            return None
+        if not self._notifications_known():
+            return None
+        return min(
+            (
+                e.date
+                for e in self._events(fid)
+                if e.code == CODE_FULL and e.date > state.last_emptied
+            ),
+            default=None,
+        )
+
+    def boiler_stop(self, fid: int) -> datetime | None:
+        """Return when the boiler stops at the latest (ash box full + 20 h)."""
+        full = self.full_reported_at(fid)
+        return full + STOP_AFTER_FULL if full is not None else None
 
     async def async_emptied(self, fid: int) -> bool:
         """Record an emptying now (button). Returns False if it was a duplicate."""
