@@ -599,6 +599,8 @@ async def test_description_fetched_opportunistically_for_old_codes(
     mock_froeling.details_raw[2003] = {"id": 2003, "body": BODY_DE_179}
 
     await setup_integration(hass, config_entry)
+    # The first refresh spends its request budget on the recent notifications.
+    await refresh_notifications(hass, config_entry)
 
     metadata = await get_domain_metadata(hass)
     assert (
@@ -700,6 +702,8 @@ async def test_unparsable_description_is_fetched_only_once_per_code(
     """Bodies without parsable description do not cause a request every poll."""
     # No details configured: every body is empty, no description can be parsed.
     await setup_integration(hass, config_entry)
+    # The first refreshes fetch the recent notifications and try each code once.
+    await refresh_notifications(hass, config_entry)
     calls_after_setup = mock_froeling.get_notification.await_count
 
     for _ in range(3):
