@@ -36,9 +36,8 @@ from .notification_coordinator import (
     latest_problem,
     latest_shown,
     notification_attributes,
-    notification_text,
+    notification_state,
     recent_notifications,
-    state_text,
 )
 from .notification_history import to_utc
 
@@ -204,11 +203,11 @@ class FroelingLastNotificationSensor(FroelingNotificationSensorBase):
 
     @property
     def native_value(self) -> str | None:
-        """Return the text (body, else subject) of the latest notification."""
+        """Return the description (else body or subject) of the latest notification."""
         note = latest_shown(self._notifications())
         if note is None:
             return None
-        return state_text(notification_text(note, self._bodies()))
+        return notification_state(note, self._bodies())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
@@ -249,11 +248,11 @@ class FroelingLastProblemSensor(FroelingNotificationSensorBase):
 
     @property
     def native_value(self) -> str | None:
-        """Return the text (body, else subject) of the latest problem."""
+        """Return the description (else body or subject) of the latest problem."""
         note = latest_problem(self._notifications())
         if note is None:
             return None
-        return state_text(notification_text(note, self._bodies()))
+        return notification_state(note, self._bodies())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
